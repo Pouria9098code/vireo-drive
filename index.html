@@ -5104,6 +5104,7 @@ return tinf_uncompress;
           if (m.t === 'welcome') { P.id = m.id; P.name = m.name; P.status = 'on'; P.peers.forEach((p, id) => removePeer(id)); for (const q of m.peers) addPeer(q.id, q.name); showHud(); ui.toast('Online as ' + m.name); }
           else if (m.t === 'join') { addPeer(m.id, m.name); showHud(); ui.toast(m.name + ' joined'); }
           else if (m.t === 'leave') { const p = P.peers.get(m.id); if (p) ui.toast(p.name + ' left'); removePeer(m.id); showHud(); }
+          else if (m.t === 'kicked') { P.on = false; P.status = 'off'; hud.textContent = 'You were removed from the server'; hud.hidden = false; ui.toast('You were removed from the server'); }
           else if (m.t === 'full') { P.on = false; P.status = 'off'; hud.textContent = 'Room is full'; hud.hidden = false; }
           else if (m.t === 's') {
             const p = P.peers.get(m.id), a = m.p; if (!p || !a || a.length < 15) return;
