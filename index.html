@@ -558,7 +558,7 @@ body[data-mapbig="1"][data-cam=driver] #map{display:block}
   };
   const RESPONSE = MODES;     // older name
   const TC = 1.55, TE = -1.0, TB = 11.5 / TC;       // lateral tyre curve
-  const WIND = 0.8;
+  const WIND = 1.8;
   const TANK = 58;
   const BATT_KWH = 6.0;       // usable hybrid battery
   const POWERTRAINS = ['ICE', 'HEV', 'EV'];            // litres
@@ -675,7 +675,7 @@ body[data-mapbig="1"][data-cam=driver] #map{display:block}
 
       // Steering: fixed rack ratio, rate limited so the road wheels never jump
       this.steerDeg = clamp(input.steer, -1, 1) * P.maxWheelDeg;
-      const speedFactor = Math.max(0.2, 1 / (1 + Math.pow(Math.abs(u) / 22, 2)));   // speed-sensitive ratio, as on real cars
+      const speedFactor = Math.max(0.3, 1 / (1 + Math.pow(Math.abs(u) / 31, 2)));   // speed-sensitive ratio, as on real cars
       const targetRoad = (this.steerDeg / P.maxWheelDeg) * P.maxRoadAngle * speedFactor;
       const base = approach(this.wheels[0].base || 0, targetRoad, dt * 2.2);
       for (const w of this.wheels) {
@@ -820,8 +820,8 @@ body[data-mapbig="1"][data-cam=driver] #map{display:block}
         const hbk = w.front ? 0 : this.hb;
         // tyre load sensitivity: the more a wheel is loaded, the less grip it adds per newton (weight transfer costs total grip)
         // how freely the car may slide: ordinary driving stays planted, SPORT+ with ESP off is the playground
-        const ls = clamp(1 - 0.12 * slideK * (w.load / (w.stat || 1) - 1), 0.72, 1.1);
-        const grip = P.mu * (1 + 0.07 * (1 - slideK)) * ls * w.load * (w.front ? 1 : 1 - (1 - resp.rearMu) * slideK);
+        const ls = clamp(1 - (0.07 + 0.12 * slideK) * (w.load / (w.stat || 1) - 1), 0.7, 1.12);
+        const grip = P.mu * (1 + 0.07 * (1 - slideK)) * ls * w.load * (w.front ? 1 : (1 - (1 - resp.rearMu) * slideK) * (1 + 0.07 * (1 - slideK)));
         // lateral grip: a locked rear wheel hardly corners, and with the drift bias the rear lets go under full power
         let gripLat = grip * (1 - 0.72 * hbk);
         if (!w.front && resp.drift) gripLat *= 1 - 0.2 * resp.drift * slideK * this.throttle * clamp(Math.abs(u) / 8, 0, 1);
@@ -870,9 +870,11 @@ body[data-mapbig="1"][data-cam=driver] #map{display:block}
       const escK = this.espOn ? Math.max(resp.esc, 0.8) : 0;
       if (spd > 6 && Math.abs(beta) > 0.06 && escK > 0) {
         const k = clamp((Math.abs(beta) - 0.06) / 0.12, 0, 1);
-        Mz -= 5200 * escK * k * (this.r - rRef);
+        Mz -= (6500 + 5000 * (1 - slideK)) * escK * k * (this.r - rRef);
         this.esc = escK * k;
       }
+      // stability control also steers the nose back towards the direction of travel once the car is clearly sliding (ordinary modes, ESP on)
+      if (this.espOn && spd > 8 && Math.abs(beta) > 0.09) Mz += Math.sign(beta) * clamp((Math.abs(beta) - 0.09) / 0.18, 0, 1) * 16000 * (1 - slideK);
       // spin catcher: past about 30 degrees of slide the stability system pulls the nose back towards the direction of travel
       this.espAct = this.espOn && (this.esc > 0.15 || this.wheelspin > 0.35) ? 1 : 0;
       if (spd > 4 && Math.abs(beta) > 0.5) Mz += 15000 * (this.espOn ? 1 : 0.35) * clamp((Math.abs(beta) - 0.5) / 0.4, 0, 1) * Math.sign(beta) * (1 - 0.5 * (resp.drift || 0));
@@ -2627,7 +2629,7 @@ return tinf_uncompress;
     }
 
     function parkedCar(x, z, yaw) {
-      parked.push({ x, z, yaw, color: Math.floor(rand()*6), type: Math.floor(rand()*3) });
+      { const ty = Math.floor(rand()*3), W = { 0: [0,1,1,1,3,3,2,3], 1: [0,0,0,1,1,2,2,3], 2: [0,1,2,3,1,2] }[ty]; parked.push({ x, z, yaw, color: Math.floor(rand()*6) + 6*W[Math.floor(rand()*W.length)], type: ty }); }
       colliders.push({ type:'obb', x, z, yaw, hw: 0.9, hl: 2.15 });
     }
 
@@ -3164,12 +3166,12 @@ return tinf_uncompress;
       parked.push({ x: b.x, z: b.z, yaw, color, type, y: LV[k], ug: k });
       colliders.push({ type: 'obb', x: b.x, z: b.z, yaw, hw: 0.9, hl: 2.15, y0: LV[k] - 0.6, y1: LV[k] + 1.9 });
     };
-    for (const k of [1, 2]) for (const b of bays[k]) if (rand() < (k === 1 ? 0.2 : 0.16)) park(k, b, Math.floor(rand()*6), Math.floor(rand()*3));
+    for (const k of [1, 2]) for (const b of bays[k]) if (rand() < (k === 1 ? 0.2 : 0.16)) park(k, b, Math.floor(rand()*6) + 6*Math.floor(rand()*4), Math.floor(rand()*3));
     const pool = bays[3].slice().sort(() => rand() - 0.5);
     // black cars: some close to the welcome board, the rest spread over the floor
     const near = pool.filter(b => b.z > -30), far = pool.filter(b => b.z <= -30);
     const picks = near.slice(0, 7).concat(far.slice(0, 8));
-    for (const b of picks) park(3, b, 6, Math.floor(rand()*3));
+    for (const b of picks) park(3, b, 100 + 6*Math.floor(rand()*4), Math.floor(rand()*3));
 
     // ---- welcome board on the north wall of the lowest floor (and floor numbers) ----
     const SIGN = mat(0xffffff, 0.6, 0, 0, 13);
@@ -3507,7 +3509,7 @@ return tinf_uncompress;
       // parked cars
       if (!(k === 0 && i < 8) && !(k === N-1 && i > STEPS-6) && rand() < 0.34) {
         const p = P(26.9, am, ym), yaw = am + (rand() < 0.4 ? Math.PI : 0);
-        parked.push({ x: p[0], z: p[2], yaw, color: Math.floor(rand()*6), type: Math.floor(rand()*3), y: ym, sp: k });
+        parked.push({ x: p[0], z: p[2], yaw, color: Math.floor(rand()*6) + 6*Math.floor(rand()*4), type: Math.floor(rand()*3), y: ym, sp: k });
         colliders.push({ type: 'obb', x: p[0], z: p[2], yaw, hw: 0.9, hl: 2.15, y0: ym - 0.6, y1: ym + 1.9 });
       }
       // ground-level blockers under the ramp (the approach corridor stays open)
@@ -3815,7 +3817,7 @@ return tinf_uncompress;
         const i = this.cars.length, type = FLEET[i % FLEET.length];
         const pers = type === 4 ? PERSONAS[3] : pickPersona(this.rand);
         this.cars.push(Object.assign({ p: pers, stuck: 0, ot: 0, otT: 0, otLead: null, otCool: 0, flashT: 0, flashCool: 0, flashOn: false, yieldBy: null, from, at, next, path, d, v: 0, x: p.x, z: p.z, yaw: p.yaw, wait: 0, ghost: 0, hold: 0, spin: 0,
-          color: COLORS[i % 6], colorIndex: i % 6, type, braking: false, lock: null, blink: null,
+          color: COLORS[i % 6], colorIndex: npcCI(i, type), type, braking: false, lock: null, blink: null,
           side: 0, sideT: 0, latV: 0, pending: null, yieldFor: 0, cooldown: 0, asked: 0, hurry: 0,
           temper: (0.3 + this.rand()*0.95) * pers.temper }, TYPES[type]));
       }
@@ -4073,20 +4075,48 @@ return tinf_uncompress;
     return m;
   }
 
-  // simple but shaped car bodies: 0 saloon, 1 hatchback, 2 van
-  function buildNPC(type, colorIndex) {
-    if (type === 4) return buildBus(colorIndex);
-    if (type === 5) return buildPickup(colorIndex);
+  // Car bodies. type: 0 saloon, 1 hatchback, 2 van / SUV, 3 taxi, 4 bus, 5 pickup.
+  // colorIndex packs a paint (0-5) and a model variant (6 per step): Iranian-market silhouettes (405 / Samand / Pride / Tiba / 206 / Paykan style) with some foreign cars mixed in.
+  // Paint: lots of white and silver, as on the real roads.
+  const PAL = [0xf2f2ef, 0xc4c8ce, 0xf2f2ef, 0x4a4f55, 0x2d5f9a, 0xa52f2f];
+  const VARIANT_WEIGHTS = { 0: [0,1,1,1,3,3,2,3], 1: [0,0,0,1,1,2,2,3], 2: [0,1,2,3,1,2] };
+  function npcCI(i, type) {
+    const h = ((i + 1) * 2654435761 >>> 0) >>> 12, w = VARIANT_WEIGHTS[type];
+    return (i * 5 + 1) % 6 + (w ? w[h % w.length] * 6 : 0);
+  }
+  // body profile [z, half width, height]; glass layout [windscreen base z, windscreen top z, rear-window base z...]
+  const CARV = {
+    0: [   // saloons
+      { name: 'foreign sedan', roofY: 1.40, zs: 1.02, body: [[-2.15,0.80,0.90],[-1.9,0.90,0.97],[0.9,0.90,0.93],[1.8,0.86,0.78],[2.15,0.76,0.66]], g: [1.0,0.40,1.5,-1.6], rt: -0.8 },
+      { name: 'peugeot-405 style', roofY: 1.46, zs: 1.0, body: [[-2.15,0.80,0.93],[-1.9,0.88,1.0],[0.9,0.89,0.96],[1.8,0.86,0.82],[2.15,0.76,0.70]], g: [0.85,0.35,1.35,-1.45], rt: -0.75 },
+      { name: 'paykan style', roofY: 1.40, zs: 0.99, body: [[-2.15,0.80,1.0],[-1.9,0.88,1.02],[0.9,0.88,1.02],[1.8,0.86,0.97],[2.15,0.80,0.88]], g: [0.95,0.55,1.3,-1.25], rt: -0.95, round: true, chrome: true },
+      { name: 'samand/dena style', roofY: 1.48, zs: 1.0, body: [[-2.15,0.80,0.95],[-1.9,0.89,1.02],[0.9,0.90,0.98],[1.8,0.87,0.84],[2.15,0.78,0.72]], g: [0.80,0.30,1.4,-1.5], rt: -0.8 } ],
+    1: [   // hatchbacks
+      { name: 'pride style', roofY: 1.50, zs: 0.90, body: [[-1.9,0.84,0.97],[-1.7,0.90,1.0],[0.9,0.90,0.95],[1.8,0.86,0.82],[2.15,0.78,0.70]], g: [0.80,0.28,2.0,-2.08], rt: -1.55 },
+      { name: 'tiba style', roofY: 1.52, zs: 0.93, body: [[-1.9,0.84,0.98],[-1.7,0.90,1.02],[0.9,0.90,0.97],[1.8,0.86,0.83],[2.15,0.78,0.70]], g: [0.80,0.30,2.0,-2.08], rt: -1.55 },
+      { name: '206 style', roofY: 1.50, zs: 0.95, body: [[-1.9,0.82,0.95],[-1.7,0.88,1.0],[0.9,0.88,0.96],[1.8,0.85,0.80],[2.15,0.76,0.66]], g: [0.90,0.32,2.0,-2.08], rt: -1.6 },
+      { name: 'foreign hatch', roofY: 1.46, zs: 1.0, body: [[-1.9,0.86,0.96],[-1.7,0.92,1.0],[0.9,0.92,0.94],[1.8,0.88,0.80],[2.15,0.78,0.68]], g: [0.95,0.30,2.0,-2.08], rt: -1.6, spoiler: true } ],
+    2: [   // van, crossovers
+      { name: 'van', roofY: 1.98, zs: 1.0, body: [[-2.15,0.80,0.92],[-1.9,0.90,1.0],[0.9,0.90,0.98],[1.8,0.86,0.82],[2.15,0.76,0.68]], g: [1.35,0.95,1.9,-2.1], rt: -2.0 },
+      { name: 'foreign SUV', roofY: 1.68, zs: 1.0, body: [[-2.15,0.86,1.12],[-1.9,0.94,1.16],[0.9,0.94,1.10],[1.8,0.90,0.96],[2.15,0.82,0.80]], g: [1.0,0.40,1.95,-2.05], rt: -1.8, rack: true },
+      { name: 'foreign SUV 2', roofY: 1.72, zs: 1.02, body: [[-2.15,0.88,1.14],[-1.9,0.95,1.18],[0.9,0.95,1.12],[1.8,0.91,0.98],[2.15,0.84,0.82]], g: [1.05,0.45,1.95,-2.05], rt: -1.85 },
+      { name: 'minivan', roofY: 1.85, zs: 1.0, body: [[-2.15,0.84,1.0],[-1.9,0.92,1.06],[0.9,0.92,1.02],[1.8,0.88,0.90],[2.15,0.80,0.76]], g: [1.2,0.7,1.95,-2.05], rt: -1.9 } ] };
+
+  function buildNPC(type, colorIndex, forced) {
+    if (type === 4) return buildBus(colorIndex % 6);
+    if (type === 5) return buildPickup(colorIndex % 6);
     if (type === 3) {            // taxi: yellow saloon with a roof sign
-      const t = buildNPC(0, 5);
+      const t = buildNPC(0, 6 + 1, 0xd8a02c);
       t.rbox(0, 1.55, -0.2, 0.62, 0.17, 0.24, 0.05, mat(0xfff2b0, 0.4, 0, 0, 10));
       return t;
     }
+    if (colorIndex >= 100) { forced = 0x0d0e10; colorIndex -= 100; }
+    const col = colorIndex % 6, vi = Math.floor(colorIndex / 6) % 4, V = CARV[type][vi], zs = V.zs;
     const m = new S.Mesh();
-    const paint = mat(COLORS[colorIndex], 0.28, 0.35), glass = mat(0x1d2f38, 0.08, 0.6), black = mat(0x131416, 0.7);
+    const paint = mat(forced || PAL[col], 0.28, 0.35), glass = mat(0x1d2f38, 0.08, 0.6), black = mat(0x131416, 0.7), chrome = mat(0xb9bcc0, 0.25, 0.6);
     const head = mat(0xeef6ff, 0.1, 0.2, 0, 6), tail = mat(0xd0101c, 0.2, 0.1, 0, 7);
-    const roofY = [1.45, 1.55, 1.98][type];
-    const body = [[-2.15,0.80,0.92],[-1.9,0.90,1.0],[0.9,0.90,0.98],[1.8,0.86,0.82],[2.15,0.76,0.68]];
+    const roofY = V.roofY;
+    const body = V.body.map(([z, w, y]) => [z * zs, w, y]);
     for (const s of [1,-1]) m.surface(body.map(([z,w,y]) => [[s*w*0.9,0.30,z],[s*w,0.55,z],[s*w*0.97,y-0.05,z],[s*w*0.9,y,z]]), paint, s > 0);
     for (let i = 0; i < body.length-1; i++) {
       const [z0,w0,y0] = body[i], [z1,w1,y1] = body[i+1];
@@ -4098,25 +4128,33 @@ return tinf_uncompress;
       const a = [-w*0.9*dir,0.30,z], b = [w*0.9*dir,0.30,z], c = [w*0.9*dir,y,z], d = [-w*0.9*dir,y,z];
       m.quad(a,b,c,d,paint);
     }
-    const g = [[0.85,0.35,1.35,-1.45],[0.75,0.30,2.0,-2.08],[1.35,0.95,1.9,-2.1]][type];
-    const [fb, ft, , rb] = g, rt = [-0.75, -1.55, -2.0][type];
-    const w0 = 0.82, w1 = 0.68;
+    const [fb, ft, , rb] = V.g.map((q, k) => k === 1 || k === 0 || k === 3 || k === 2 ? q * (k === 1 ? 1 : zs) : q), rt = V.rt * zs;
+    const w0 = 0.82, w1 = type === 2 ? 0.74 : 0.68;
     m.quad([-w0,0.97,fb],[w0,0.97,fb],[w1,roofY,ft],[-w1,roofY,ft], glass);
     m.quad([w0,0.97,rb],[-w0,0.97,rb],[-w1,roofY,rt],[w1,roofY,rt], glass);
+    const zf = 2.16 * zs, zr = -2.16 * zs;
     for (const s of [1,-1]) {
       const q = [[s*w0,0.97,fb],[s*w0,0.97,rb],[s*w1,roofY,rt],[s*w1,roofY,ft]];
       m.quad2(q[0],q[1],q[2],q[3],glass);
       m.tube([[s*w0,0.97,fb],[s*w1,roofY,ft],[s*w1,roofY,rt],[s*w0,0.97,rb]], 0.04, 5, paint);
       m.tube([[s*w0,0.97,-0.35],[s*w1,roofY,-0.35]], 0.045, 5, black);
       m.rbox(s*0.98, 1.05, fb-0.1, 0.18, 0.12, 0.10, 0.04, paint);
-      m.box(s*0.55, 0.64, 2.16, 0.36, 0.09, 0.03, head);
-      m.box(s*0.60, 0.805, -2.16, 0.32, 0.055, 0.03, tail);
-      m.box(s*0.60, 0.74, -2.16, 0.32, 0.045, 0.03, mat(0xe0151f, 0.2, 0.1, 0, 18));
-      m.box(s*0.80, 0.68, 2.13, 0.08, 0.06, 0.06, s > 0 ? mat(0xff8a00,0.3,0,0,9) : mat(0xff8a00,0.3,0,0,12));
-      m.box(s*0.80, 0.68, -2.14, 0.10, 0.07, 0.06, s > 0 ? mat(0xff8a00,0.3,0,0,9) : mat(0xff8a00,0.3,0,0,12));
+      if (V.round) { m.cyl([s*0.55,0.68,zf-0.04],[s*0.55,0.68,zf+0.05], 0.1, 0.1, 10, head); }
+      else m.box(s*0.55, 0.64, zf, 0.36, 0.09, 0.03, head);
+      m.box(s*0.60, 0.805, zr, 0.32, 0.055, 0.03, tail);
+      m.box(s*0.60, 0.74, zr, 0.32, 0.045, 0.03, mat(0xe0151f, 0.2, 0.1, 0, 18));
+      m.box(s*0.80, 0.68, zf-0.03, 0.08, 0.06, 0.06, s > 0 ? mat(0xff8a00,0.3,0,0,9) : mat(0xff8a00,0.3,0,0,12));
+      m.box(s*0.80, 0.68, zr-0.02, 0.10, 0.07, 0.06, s > 0 ? mat(0xff8a00,0.3,0,0,9) : mat(0xff8a00,0.3,0,0,12));
     }
     m.quad([-w1,roofY,rt],[-w1,roofY,ft],[w1,roofY,ft],[w1,roofY,rt], paint);
-    m.box(0, 0.52, 2.165, 0.8, 0.16, 0.02, black);
+    m.box(0, 0.52, zf+0.005, 0.8, 0.16, 0.02, black);
+    if (V.chrome) { m.box(0, 0.36, zf+0.03, 1.62, 0.09, 0.05, chrome); m.box(0, 0.36, zr-0.03, 1.62, 0.09, 0.05, chrome); }
+    if (V.rack) for (const s of [1,-1]) m.box(s*0.55, roofY+0.04, (ft+rt)/2, 0.04, 0.04, (ft-rt)*0.8, black);
+    if (V.spoiler) m.box(0, roofY-0.02, rt-0.05, 1.1, 0.04, 0.16, paint);
+    // number plates (white with a blue band at the end, left blank)
+    const plate = mat(0xf3f3ee, 0.6), band = mat(0x2a4aa0, 0.6);
+    m.box(0, 0.43, zf+0.02, 0.52, 0.12, 0.02, plate); m.box(-0.20, 0.43, zf+0.03, 0.08, 0.12, 0.02, band);
+    m.box(0, 0.64, zr-0.02, 0.52, 0.12, 0.02, plate); m.box(0.20, 0.64, zr-0.03, 0.08, 0.12, 0.02, band);
     return m;
   }
 
@@ -4141,7 +4179,7 @@ return tinf_uncompress;
     return m;
   }
   function buildPickup(colorIndex) {
-    const m = new S.Mesh(), paint = mat(COLORS[colorIndex], 0.3, 0.35), glass = mat(0x1d2f38, 0.08, 0.6), black = mat(0x131416, 0.7);
+    const m = new S.Mesh(), paint = mat(PAL[colorIndex], 0.3, 0.35), glass = mat(0x1d2f38, 0.08, 0.6), black = mat(0x131416, 0.7);
     m.rbox(0, 0.66, 0.05, 1.86, 0.56, 4.55, 0.12, paint);
     m.rbox(0, 1.30, 0.42, 1.72, 0.74, 1.75, 0.22, paint);
     for (const s of [1,-1]) m.box(s*0.868, 1.42, 0.42, 0.01, 0.40, 1.40, glass);
@@ -4155,7 +4193,7 @@ return tinf_uncompress;
   }
 
   S.Walkers = Walkers; S.buildPerson = buildPerson; S.buildLeg = buildLeg; S.NPC_TYPES = TYPES;
-  S.Traffic = Traffic; S.signalState = signalState; S.buildNPC = buildNPC; S.NPC_COLORS = COLORS; S.TrafficKit = { makePath, sample, PERSONAS };
+  S.Traffic = Traffic; S.signalState = signalState; S.buildNPC = buildNPC; S.npcCI = npcCI; S.NPC_COLORS = COLORS; S.TrafficKit = { makePath, sample, PERSONAS };
   S.makePath = makePath;
 })(globalThis.SIM = globalThis.SIM || {});
 
@@ -4180,7 +4218,7 @@ return tinf_uncompress;
     make(i) {
       const type = FLEET[i % FLEET.length], r = this.rand;
       return Object.assign({ s: 0, dir: i % 2 ? 1 : -1, v: 0, vpref: 9 + r()*13, ov: 0, ot: false, otT: 0, otLead: null, stuck: 0, flashT: 0, flashCool: 0, flashOn: false, otCool: 0, x: 0, z: 0, y: 0, yaw: 0, pitch: 0, spin: 0, braking: false, blink: null,
-        hold: 0, ghost: 0, type, colorIndex: (i*5 + 1) % 6, a: 0 }, TYPES[type]);
+        hold: 0, ghost: 0, type, colorIndex: S.npcCI(i, type), a: 0 }, TYPES[type]);
     }
     place(c, s) { c.s = Math.max(10, Math.min(this.mt.L - 40, s)); c.v = Math.min(c.vpref*0.8, 8); this.pose(c); }
     pose(c) {
@@ -4292,7 +4330,7 @@ return tinf_uncompress;
     make(i, s) {
       const r = this.rand, type = FLEET[i % FLEET.length];
       const c = Object.assign({ s, v: 0, acc: 0, vpref: 0.8 + r()*0.8, x: 0, z: 0, y: 0, yaw: 0, pitch: 0, spin: 0, braking: false, blink: null,
-        hold: 0, wait: 15 + r()*60, type, colorIndex: (i*5 + 3) % 6, dir: 1 }, TYPES[type]);
+        hold: 0, wait: 15 + r()*60, type, colorIndex: S.npcCI(i + 3, type), dir: 1 }, TYPES[type]);
       this.pose(c); return c;
     }
     setCount(n) {
@@ -4469,20 +4507,21 @@ return tinf_uncompress;
         const nz = c.createBufferSource(); nz.buffer = noise; nz.loop = true; nz.loopStart = Math.random(); nz.start();
         const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 500;
         const b1 = c.createBiquadFilter(), b2 = c.createBiquadFilter(), b3 = c.createBiquadFilter();
-        b1.type = b2.type = b3.type = 'bandpass'; b1.Q.value = 11; b2.Q.value = 8; b3.Q.value = 6;
+        b1.type = b2.type = b3.type = 'bandpass'; b1.Q.value = 4.5; b2.Q.value = 3.5; b3.Q.value = 3;
         b1.frequency.value = base; b2.frequency.value = base * 1.52; b3.frequency.value = base * 2.31;
-        const g1 = c.createGain(), g2 = c.createGain(), g3 = c.createGain(); g1.gain.value = 1.0; g2.gain.value = 0.6; g3.gain.value = 0.3;
+        const g1 = c.createGain(), g2 = c.createGain(), g3 = c.createGain(); g1.gain.value = 1.0; g2.gain.value = 0.35; g3.gain.value = 0.12;
         const flut = c.createGain(); flut.gain.value = 0.7;                                  // stick-slip: fast irregular amplitude flutter
         const l1 = c.createOscillator(), l2 = c.createOscillator(), d1 = c.createGain(), d2 = c.createGain();
-        l1.type = 'sawtooth'; l1.frequency.value = 43; d1.gain.value = 0.22; l2.frequency.value = 6.1; d2.gain.value = 0.18;
+        l1.type = 'sine'; l1.frequency.value = 23; d1.gain.value = 0.08; l2.frequency.value = 6.1; d2.gain.value = 0.18;
         l1.connect(d1); d1.connect(flut.gain); l2.connect(d2); d2.connect(flut.gain); l1.start(); l2.start();
         const pw = c.createGain(); pw.gain.value = base * 0.025; l2.connect(pw); pw.connect(b1.frequency); pw.connect(b2.frequency);   // slow pitch wander
         nz.connect(hp); hp.connect(b1); hp.connect(b2); hp.connect(b3); b1.connect(g1); b2.connect(g2); b3.connect(g3);
-        const m = c.createGain(); m.gain.value = 3.2; g1.connect(m); g2.connect(m); g3.connect(m);
-        const g = c.createGain(); g.gain.value = 0; m.connect(flut); flut.connect(g); g.connect(this.fxBus);
+        const m = c.createGain(); m.gain.value = 1.6; g1.connect(m); g2.connect(m); g3.connect(m);
+        const soft = c.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 2100; soft.Q.value = 0.5; m.connect(soft);
+        const g = c.createGain(); g.gain.value = 0; soft.connect(flut); flut.connect(g); g.connect(this.fxBus);
         return { o1: b1, o2: b2, bp: b3, g, base };
       };
-      this.sqF = squeal(1180); this.sqR = squeal(1000);
+      this.sqF = squeal(780); this.sqR = squeal(660);
       // electric drive: a soft, low whine that rises with speed, plus a gentle two-note warning hum at crawling speed
       const evMix = c.createGain(); evMix.gain.value = 0.5;
       this.evOsc = [['sine', 1], ['triangle', 2.01], ['sine', 3]].map(([type, mult], i) => { const o = c.createOscillator(); o.type = type; const g = c.createGain(); g.gain.value = [0.5, 0.22, 0.1][i]; o.connect(g); g.connect(evMix); o.start(); return { o, mult }; });
@@ -4530,7 +4569,7 @@ return tinf_uncompress;
       set(this.road.f.frequency, 280 + car.speed*18);
       const sp = Math.min(1, car.speed / 4), slipF = car.skidF || 0, slipR = car.skidR || 0;
       const sq = (v, slip, gain) => { const a = Math.max(0, (slip - 0.15) / 0.85), f = v.base * (1 + Math.min(car.speed, 40) * 0.006 + slip * 0.12); set(v.g.gain, a * a * gain * sp, 0.08); set(v.o1.frequency, f, 0.1); set(v.o2.frequency, f * 1.52, 0.1); set(v.bp.frequency, f * 2.31, 0.1); };
-      sq(this.sqF, slipF, 0.28); sq(this.sqR, slipR, 0.3);
+      sq(this.sqF, slipF, 0.2); sq(this.sqR, slipR, 0.22);
       set(this.skid.g.gain, car.skid * 0.07 * sp, 0.05);
       set(this.burn.g.gain, (car.wheelspin || 0) * (car.speed < 30 ? 0.16 : 0.08), 0.08);
       set(this.hornN.g.gain, horn ? 0.22 : 0, horn ? 0.012 : 0.02);
@@ -4842,12 +4881,12 @@ return tinf_uncompress;
 (function (S) {
   const M = S.M;
   const L = () => S.SPEC.a + S.SPEC.b;
-  const FRONT_Z = 2.105, REAR_Z = -2.495, HALF_W = 0.93;
+  const FRONT_Z = 2.15, REAR_Z = -2.53, HALF_W = 0.93;
   const RANGE = { front: 1.2, rear: 1.8 };
   // sensor positions on the bumpers: [x (left +), z, outward angle]
   const SENSORS = {
-    front: [[0.80, 1.98, 0.75], [0.30, FRONT_Z, 0.1], [-0.30, FRONT_Z, -0.1], [-0.80, 1.98, -0.75]],
-    rear:  [[0.80, -2.37, Math.PI-0.75], [0.30, REAR_Z, Math.PI-0.1], [-0.30, REAR_Z, Math.PI+0.1], [-0.80, -2.37, Math.PI+0.75]],
+    front: [[0.80, 2.02, 0.75], [0.30, FRONT_Z, 0.1], [-0.30, FRONT_Z, -0.1], [-0.80, 2.02, -0.75]],
+    rear:  [[0.80, -2.41, Math.PI-0.75], [0.30, REAR_Z, Math.PI-0.1], [-0.30, REAR_Z, Math.PI+0.1], [-0.80, -2.41, Math.PI+0.75]],
   };
 
   // distance along a ray to an obstacle (box, circle or oriented box)
@@ -5368,7 +5407,7 @@ return tinf_uncompress;
 
 // Driver assistance: forward collision warning + automatic emergency braking (AEB) and adaptive cruise control (ACC).
 (function (S) {
-  const A = S.Assist, FRONT = 2.105, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const A = S.Assist, FRONT = 2.15, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const AEB_MIN_SPEED = 60/3.6;     // AEB never brakes by itself at or below 60 km/h
   const MIN_CLOSING = 5.5;          // m/s (~20 km/h): slower approaches never trigger a warning or a brake
   class ADAS {
